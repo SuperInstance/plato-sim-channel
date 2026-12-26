@@ -88,10 +88,10 @@ impl ChannelKind {
 pub struct ChannelMessage {
     pub payload: Vec<u8>,
     pub channel: ChannelKind,
-    pub source: String,      // agent or system that sent it
-    pub timestamp: u64,      // nanosecond
-    pub sim_origin: bool,    // true if this came from simulation
-    pub quality_score: f32,  // 0.0-1.0, how good is this data
+    pub source: String,     // agent or system that sent it
+    pub timestamp: u64,     // nanosecond
+    pub sim_origin: bool,   // true if this came from simulation
+    pub quality_score: f32, // 0.0-1.0, how good is this data
 }
 
 impl ChannelMessage {
@@ -113,7 +113,7 @@ impl ChannelMessage {
     }
 
     pub fn with_quality(mut self, q: f32) -> Self {
-        self.quality_score = q.max(0.0).min(1.0);
+        self.quality_score = q.clamp(0.0, 1.0);
         self
     }
 }
@@ -143,9 +143,15 @@ impl ChannelAdapter {
         }
     }
 
-    pub fn live() -> Self { Self::new(ChannelMode::Live) }
-    pub fn simulated() -> Self { Self::new(ChannelMode::Simulated) }
-    pub fn bridging() -> Self { Self::new(ChannelMode::Bridging) }
+    pub fn live() -> Self {
+        Self::new(ChannelMode::Live)
+    }
+    pub fn simulated() -> Self {
+        Self::new(ChannelMode::Simulated)
+    }
+    pub fn bridging() -> Self {
+        Self::new(ChannelMode::Bridging)
+    }
 
     /// Set maximum buffer per channel
     pub fn with_max_buffer(mut self, max: usize) -> Self {
@@ -157,8 +163,10 @@ impl ChannelAdapter {
     pub fn send_typed(&mut self, kind: ChannelKind, source: &str, payload: &[u8]) -> bool {
         let ch = kind.to_byte();
         let cap = self.max_buffer;
-        let buf = self.channels.entry(ch).or_insert_with(VecDeque::new);
-        if buf.len() >= cap { return false; }
+        let buf = self.channels.entry(ch).or_default();
+        if buf.len() >= cap {
+            return false;
+        }
         buf.push_back(ChannelMessage::new(kind, source, payload));
         self.messages_sent += 1;
         true
@@ -168,8 +176,10 @@ impl ChannelAdapter {
     pub fn send_sim(&mut self, kind: ChannelKind, source: &str, payload: &[u8]) -> bool {
         let ch = kind.to_byte();
         let cap = self.max_buffer;
-        let buf = self.channels.entry(ch).or_insert_with(VecDeque::new);
-        if buf.len() >= cap { return false; }
+        let buf = self.channels.entry(ch).or_default();
+        if buf.len() >= cap {
+            return false;
+        }
         buf.push_back(ChannelMessage::from_sim(kind, source, payload));
         self.messages_sent += 1;
         self.messages_bridged += 1;
@@ -196,24 +206,32 @@ impl ChannelAdapter {
     pub fn bridge(&mut self, from: ChannelKind, to: ChannelKind) -> usize {
         let from_ch = from.to_byte();
         // Take all messages from source channel
-        let all_msgs: Vec<ChannelMessage> = self.channels.remove(&from_ch)
-            .unwrap_or_default().into_iter().collect();
-        
+        let all_msgs: Vec<ChannelMessage> = self
+            .channels
+            .remove(&from_ch)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+
         // Separate sim from non-sim
         let mut sim = Vec::new();
         let mut non_sim = Vec::new();
         for msg in all_msgs {
-            if msg.sim_origin { sim.push(msg); } else { non_sim.push(msg); }
+            if msg.sim_origin {
+                sim.push(msg);
+            } else {
+                non_sim.push(msg);
+            }
         }
-        
+
         // Put non-sim messages back
         if !non_sim.is_empty() {
             self.channels.insert(from_ch, non_sim.into_iter().collect());
         }
-        
+
         // Move sim messages to target channel
         let count = sim.len();
-        let target = self.channels.entry(to.to_byte()).or_insert_with(VecDeque::new);
+        let target = self.channels.entry(to.to_byte()).or_default();
         for msg in sim {
             if target.len() < self.max_buffer {
                 target.push_back(msg);
@@ -225,7 +243,10 @@ impl ChannelAdapter {
 
     /// Buffer size for a channel
     pub fn channel_size(&self, kind: ChannelKind) -> usize {
-        self.channels.get(&kind.to_byte()).map(|b| b.len()).unwrap_or(0)
+        self.channels
+            .get(&kind.to_byte())
+            .map(|b| b.len())
+            .unwrap_or(0)
     }
 
     /// Total buffered across all channels
@@ -265,8 +286,10 @@ impl ChannelLayer for ChannelAdapter {
     fn bridge_send(&mut self, channel: u8, msg: &[u8]) -> bool {
         let is_sim = self.mode != ChannelMode::Live;
         let kind = ChannelKind::from_byte(channel);
-        let buf = self.channels.entry(channel).or_insert_with(VecDeque::new);
-        if buf.len() >= self.max_buffer { return false; }
+        let buf = self.channels.entry(channel).or_default();
+        if buf.len() >= self.max_buffer {
+            return false;
+        }
         let mut ch_msg = ChannelMessage::new(kind, "bridge", msg);
         ch_msg.sim_origin = is_sim;
         buf.push_back(ch_msg);
@@ -287,7 +310,10 @@ impl ChannelLayer for ChannelAdapter {
 
 fn nanos_now() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
 }
 
 // ── Tests ────────────────────────────────────────────────
